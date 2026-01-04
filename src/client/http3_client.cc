@@ -46,8 +46,8 @@ bool Http3Stream::Initialize(size_t receive_buffer_size) {
     }
     
     // Allocate receive buffer in PSRAM
-    receive_buffer_ = static_cast<uint8_t*>(
-        heap_caps_malloc(receive_buffer_size, MALLOC_CAP_SPIRAM));
+    receive_buffer_ = static_cast<uint8_t*>(malloc(receive_buffer_size));
+        // heap_caps_malloc(receive_buffer_size, MALLOC_CAP_SPIRAM));
     if (!receive_buffer_) {
         ESP_LOGE(TAG, "Failed to allocate receive buffer in PSRAM for stream %d", stream_id_);
         vEventGroupDelete(event_group_);
@@ -1275,8 +1275,8 @@ void Http3Client::RunUdpReceive() {
         }
         
         // Allocate packet in PSRAM
-        UdpPacket* packet = static_cast<UdpPacket*>(
-            heap_caps_malloc(sizeof(UdpPacket), MALLOC_CAP_SPIRAM));
+        UdpPacket* packet = static_cast<UdpPacket*>(malloc(sizeof(UdpPacket)));
+            // heap_caps_malloc(sizeof(UdpPacket), MALLOC_CAP_SPIRAM));
         if (!packet) {
             ESP_LOGW(TAG, "Failed to allocate UDP packet");
             vTaskDelay(pdMS_TO_TICKS(10));

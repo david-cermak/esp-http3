@@ -57,6 +57,8 @@ public:
                    const std::string& path,
                    const std::vector<std::pair<std::string, std::string>>& headers);
     ssize_t WriteStream(int stream_id, const uint8_t* data, size_t len);
+    int OpenBidirectionalStream();
+    ssize_t WriteStreamRaw(int stream_id, const uint8_t* data, size_t len);
     bool FinishStream(int stream_id);
     bool ResetStream(int stream_id, uint64_t error_code);
     
@@ -336,6 +338,9 @@ private:
     bool h3_initialized_ = false;
     bool using_psk_ = false;              // Using PSK for resumption
     bool psk_accepted_ = false;           // Server accepted our PSK
+
+    // Raw stream ID allocation (client-initiated bidirectional streams: 0,4,8,...)
+    uint64_t next_raw_bidi_stream_id_ = 0;
     
     // Path Validation state
     bool path_validated_ = true;
@@ -395,7 +400,9 @@ QuicConnection::Impl::Impl(SendCallback send_cb, const QuicConfig& config)
     : send_cb_(std::move(send_cb))
     , config_(config) {
     
-    h3_handler_ = std::make_unique<h3::H3Handler>();
+    if (config_.enable_http3) {
+        h3_handler_ = std::make_unique<h3::H3Handler>();
+    }
     
     // Initialize effective idle timeout with local config (will be updated with min(local, peer) after handshake)
     effective_idle_timeout_ms_ = config_.idle_timeout_ms;
@@ -597,6 +604,7 @@ bool QuicConnection::Impl::SendInitialPacket(bool is_retransmit) {
                                                    crypto_.GetPublicKey(),
                                                    local_params_,
                                                    psk_params,
+                                                   config_.alpn,
                                                    payload_buf_, sizeof(payload_buf_));
             if (ch_len > 0) {
                 using_psk_ = true;
@@ -613,6 +621,7 @@ bool QuicConnection::Impl::SendInitialPacket(bool is_retransmit) {
                                         crypto_.GetClientRandom(),
                                         crypto_.GetPublicKey(),
                                         local_params_,
+                                        config_.alpn,
                                         payload_buf_, sizeof(payload_buf_));
     }
     
@@ -1647,8 +1656,8 @@ void QuicConnection::Impl::ProcessHandshakeDoneFrame() {
         ESP_LOGI(TAG, "Handshake complete, released crypto buffers and trackers");
     }
     
-    // Initialize HTTP/3
-    if (!h3_initialized_) {
+    // Initialize HTTP/3 (optional)
+    if (config_.enable_http3 && h3_handler_ && !h3_initialized_) {
         h3_handler_->Initialize(0, 2);  // Client stream IDs
         
         h3_handler_->SetSendStream([this](uint64_t stream_id, 
@@ -1740,15 +1749,23 @@ void QuicConnection::Impl::ProcessStreamFrame(quic::BufferReader* reader,
         return;
     }
     
-    // Pass to H3 handler with offset for proper reassembly
+    // Pass to H3 handler (HTTP/3) or to raw stream callback (non-HTTP3)
     if (h3_handler_) {
         h3_handler_->OnStreamData(stream_data.stream_id,
                                    stream_data.offset,  // Add offset for reassembly
                                    stream_data.data,
                                    stream_data.length,
                                    stream_data.fin);
-    } else if (config_.enable_debug) {
-        ESP_LOGW(TAG, "  No H3 handler set, stream data dropped!");
+    } else {
+        if (on_stream_data_) {
+            on_stream_data_(static_cast<int>(stream_data.stream_id),
+                            stream_data.data,
+                            stream_data.length,
+                            stream_data.fin);
+        }
+        if (stream_data.fin) {
+            CleanupStream(stream_data.stream_id);
+        }
     }
     
     // Send flow control updates immediately (no queue, no piggyback)
@@ -2484,6 +2501,41 @@ ssize_t QuicConnection::Impl::WriteStream(int stream_id,
     return static_cast<ssize_t>(actual_len);  // Return bytes of payload written
 }
 
+int QuicConnection::Impl::OpenBidirectionalStream() {
+    if (!IsConnected()) {
+        return -1;
+    }
+    const uint64_t stream_id = next_raw_bidi_stream_id_;
+    next_raw_bidi_stream_id_ += 4;
+    flow_controller_.CreateStream(stream_id, peer_params_.initial_max_stream_data_bidi_local);
+    return static_cast<int>(stream_id);
+}
+
+ssize_t QuicConnection::Impl::WriteStreamRaw(int stream_id, const uint8_t* data, size_t len) {
+    if (!IsConnected()) {
+        ESP_LOGE(TAG, "WriteStreamRaw failed: not connected");
+        return -1;
+    }
+    size_t sendable = GetSendableBytes(stream_id);
+    size_t actual_len = len;
+    if (sendable < len) {
+        ESP_LOGD(TAG, "WriteStreamRaw: flow control limit: sendable=%zu, requested=%zu", sendable, len);
+        actual_len = sendable;
+        if (actual_len == 0) {
+            ESP_LOGD(TAG, "WriteStreamRaw: flow control blocked");
+            return 0;
+        }
+    }
+
+    bool result = SendStreamData(static_cast<uint64_t>(stream_id), data, actual_len, false);
+    if (!result) {
+        ESP_LOGE(TAG, "WriteStreamRaw failed: SendStreamData returned false (stream_id=%d, len=%zu)",
+                 stream_id, actual_len);
+        return -1;
+    }
+    return static_cast<ssize_t>(actual_len);
+}
+
 bool QuicConnection::Impl::FinishStream(int stream_id) {
     if (!IsConnected()) {
         return false;
@@ -3021,9 +3073,16 @@ void QuicConnection::Impl::OnFrameStream(uint64_t stream_id, uint64_t offset,
     // Update flow control - pass offset to correctly handle out-of-order/duplicate data
     flow_controller_.OnStreamBytesReceived(stream_id, offset, len);
     
-    // Pass to H3 handler
+    // Pass to H3 handler or raw callback
     if (h3_handler_) {
         h3_handler_->OnStreamData(stream_id, offset, data, len, fin);
+    } else {
+        if (on_stream_data_) {
+            on_stream_data_(static_cast<int>(stream_id), data, len, fin);
+        }
+        if (fin) {
+            CleanupStream(stream_id);
+        }
     }
     
     // Send flow control updates immediately (no queue, no piggyback)
@@ -3669,8 +3728,16 @@ int QuicConnection::OpenStream(
     return impl_->OpenStream(method, path, headers);
 }
 
+int QuicConnection::OpenBidirectionalStream() {
+    return impl_->OpenBidirectionalStream();
+}
+
 ssize_t QuicConnection::WriteStream(int stream_id, const uint8_t* data, size_t len) {
     return impl_->WriteStream(stream_id, data, len);
+}
+
+ssize_t QuicConnection::WriteStreamRaw(int stream_id, const uint8_t* data, size_t len) {
+    return impl_->WriteStreamRaw(stream_id, data, len);
 }
 
 bool QuicConnection::FinishStream(int stream_id) {

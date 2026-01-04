@@ -63,6 +63,12 @@ struct H3Response {
 struct QuicConfig {
     std::string hostname;                   ///< Target hostname (for SNI)
     uint16_t port = 443;                    ///< Target port (not used internally, for reference)
+
+    // Application protocol negotiation (TLS ALPN)
+    // Default is "h3" for HTTP/3. For non-HTTP3 use-cases (e.g. MQTT over QUIC),
+    // set alpn accordingly and set enable_http3=false to avoid sending any HTTP/3 bytes.
+    std::string alpn = "h3";
+    bool enable_http3 = true;
     
     // Timeouts
     uint32_t handshake_timeout_ms = 5000;   ///< Handshake timeout in milliseconds
@@ -298,6 +304,17 @@ public:
     int OpenStream(const std::string& method, 
                    const std::string& path,
                    const std::vector<std::pair<std::string, std::string>>& headers = {});
+
+    /**
+     * @brief Open a client-initiated bidirectional stream without HTTP/3 framing
+     *
+     * This is for running arbitrary application protocols over QUIC streams.
+     * Requires config.enable_http3 == false (recommended), but can also be used
+     * in HTTP/3 mode if you know what you're doing.
+     *
+     * @return Stream ID (>= 0) on success, -1 on failure
+     */
+    int OpenBidirectionalStream();
     
     /**
      * @brief Write data to an open stream (synchronous, may be flow-control limited)
@@ -313,6 +330,14 @@ public:
      *       Use GetSendableBytes() to check available window before calling.
      */
     ssize_t WriteStream(int stream_id, const uint8_t* data, size_t len);
+
+    /**
+     * @brief Write raw bytes to a stream without HTTP/3 DATA framing
+     *
+     * @return Number of bytes written (may be less than len if flow-control limited),
+     *         0 if flow-control blocked, -1 on error
+     */
+    ssize_t WriteStreamRaw(int stream_id, const uint8_t* data, size_t len);
     
     /**
      * @brief Finish writing to a stream (send FIN)

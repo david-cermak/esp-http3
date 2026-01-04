@@ -100,6 +100,7 @@ size_t BuildClientHello(const std::string& hostname,
                          const uint8_t* client_random,
                          const uint8_t* x25519_public_key,
                          const quic::TransportParameters& transport_params,
+                         const std::string& alpn,
                          uint8_t* out, size_t out_len);
 
 /**
@@ -119,6 +120,7 @@ size_t BuildClientHelloWithPsk(const std::string& hostname,
                                 const uint8_t* x25519_public_key,
                                 const quic::TransportParameters& transport_params,
                                 const PskParameters& psk,
+                                const std::string& alpn,
                                 uint8_t* out, size_t out_len);
 
 //=============================================================================

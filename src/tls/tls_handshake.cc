@@ -31,6 +31,24 @@ static bool WriteExtension(BufferWriter* w, ExtensionType type,
     return true;
 }
 
+static bool WriteAlpnExtension(BufferWriter* ext_writer, const std::string& alpn) {
+    if (alpn.empty() || alpn.size() > 255) {
+        ESP_LOGE(TAG, "Invalid ALPN length: %zu", alpn.size());
+        return false;
+    }
+    // ALPN extension data:
+    // - 2-byte protocol_name_list length
+    // - 1-byte protocol_name length
+    // - protocol_name bytes
+    uint8_t buf[2 + 1 + 255];
+    const uint16_t list_len = static_cast<uint16_t>(1 + alpn.size());
+    buf[0] = static_cast<uint8_t>(list_len >> 8);
+    buf[1] = static_cast<uint8_t>(list_len & 0xFF);
+    buf[2] = static_cast<uint8_t>(alpn.size());
+    std::memcpy(buf + 3, alpn.data(), alpn.size());
+    return WriteExtension(ext_writer, ExtensionType::kALPN, buf, 3 + alpn.size());
+}
+
 //=============================================================================
 // ClientHello Building
 //=============================================================================
@@ -39,6 +57,7 @@ size_t BuildClientHello(const std::string& hostname,
                          const uint8_t* client_random,
                          const uint8_t* x25519_public_key,
                          const quic::TransportParameters& transport_params,
+                         const std::string& alpn,
                          uint8_t* out, size_t out_len) {
     // Build extensions first
     std::vector<uint8_t> extensions(1024);
@@ -132,13 +151,7 @@ size_t BuildClientHello(const std::string& hostname,
     
     // 6. ALPN extension
     {
-        uint8_t alpn_data[] = {
-            0x00, 0x03,  // ALPN Extension Length
-            0x02,        // Protocol Name Length
-            'h', '3'     // "h3"
-        };
-        if (!WriteExtension(&ext_writer, ExtensionType::kALPN,
-                            alpn_data, sizeof(alpn_data))) {
+        if (!WriteAlpnExtension(&ext_writer, alpn)) {
             return 0;
         }
     }
@@ -230,11 +243,12 @@ size_t BuildClientHelloWithPsk(const std::string& hostname,
                                 const uint8_t* x25519_public_key,
                                 const quic::TransportParameters& transport_params,
                                 const PskParameters& psk,
+                                const std::string& alpn,
                                 uint8_t* out, size_t out_len) {
     if (!psk.valid) {
         ESP_LOGW(TAG, "BuildClientHelloWithPsk: PSK not valid, falling back to full handshake");
         return BuildClientHello(hostname, client_random, x25519_public_key, 
-                                transport_params, out, out_len);
+                                transport_params, alpn, out, out_len);
     }
     
     // Build extensions first (same as BuildClientHello, plus PSK extensions)
@@ -307,9 +321,7 @@ size_t BuildClientHelloWithPsk(const std::string& hostname,
     
     // 6. ALPN extension
     {
-        uint8_t alpn_data[] = {0x00, 0x03, 0x02, 'h', '3'};
-        if (!WriteExtension(&ext_writer, ExtensionType::kALPN,
-                            alpn_data, sizeof(alpn_data))) {
+        if (!WriteAlpnExtension(&ext_writer, alpn)) {
             return 0;
         }
     }
