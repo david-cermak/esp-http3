@@ -41,7 +41,7 @@ bool FrameProcessor::ProcessPayload(const uint8_t* data, size_t len,
     const char* pkt_type_str = GetPacketTypeStr(pkt_type);
     
     while (reader.Remaining() > 0) {
-        uint8_t frame_type;
+        uint8_t frame_type = 0;
         if (!reader.ReadUint8(&frame_type)) {
             break;
         }
@@ -430,7 +430,7 @@ size_t FrameProcessor::ParseStopSendingFrame(quic::BufferReader* reader) {
 
 size_t FrameProcessor::ParseNewConnectionIdFrame(quic::BufferReader* reader) {
     NewConnectionIdData data;
-    uint8_t cid_len;
+    uint8_t cid_len = 0;
     
     if (!reader->ReadVarint(&data.sequence_number) ||
         !reader->ReadVarint(&data.retire_prior_to) ||

@@ -6,6 +6,7 @@
 #include "quic/quic_types.h"
 #include "quic/quic_varint.h"
 
+#include <esp_err.h>
 #include <esp_timer.h>
 
 namespace esp_http3 {

@@ -7,8 +7,8 @@
 #include "client/http3_client.h"
 #include <esp_log.h>
 #include <esp_timer.h>
-#include <lwip/sockets.h>
-#include <lwip/netdb.h>
+#include <sys/socket.h>
+#include <netdb.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <errno.h>

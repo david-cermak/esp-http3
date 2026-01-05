@@ -10,6 +10,7 @@
 #include <random>
 #include <esp_log.h>
 #include <esp_random.h>
+#include <esp_err.h>
 #include <esp_timer.h>
 
 namespace esp_http3 {

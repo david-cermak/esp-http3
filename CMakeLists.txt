@@ -37,8 +37,6 @@ set(COMPONENT_REQUIRES
     mbedtls
     esp_timer
     freertos
-    lwip
-    esp_psram
 )
 
 idf_component_register(

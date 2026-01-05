@@ -536,7 +536,7 @@ bool ParseNewConnectionIdFrame(BufferReader* reader,
         return false;
     }
     
-    uint8_t cid_len;
+    uint8_t cid_len = 0;
     if (!reader->ReadUint8(&cid_len)) {
         return false;
     }

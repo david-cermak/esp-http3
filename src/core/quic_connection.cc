@@ -964,7 +964,7 @@ void QuicConnection::Impl::ProcessFrames(const uint8_t* data, size_t len,
                                (pkt_type == quic::PacketType::kHandshake) ? "Handshake" : "1-RTT";
     
     while (reader.Remaining() > 0) {
-        uint8_t frame_type;
+        uint8_t frame_type = 0;
         if (!reader.ReadUint8(&frame_type)) {
             break;
         }
@@ -2894,7 +2894,7 @@ bool QuicConnection::Impl::HasAckElicitingFrames(const uint8_t* payload, size_t 
     quic::BufferReader reader(payload, len);
     
     while (reader.Remaining() > 0) {
-        uint8_t frame_type;
+        uint8_t frame_type = 0;
         if (!reader.ReadUint8(&frame_type)) break;
         
         // Check if this frame is ACK-eliciting
